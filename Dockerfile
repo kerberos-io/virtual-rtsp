@@ -1,46 +1,27 @@
-FROM golang:1.16.1-alpine AS BUILD
+# The RTSP server. It is built from source, so that a new Go version can fix
+# vulnerabilities in the Go standard library before MediaMTX has a release.
+FROM golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e AS build
+ARG MEDIAMTX_VERSION=v1.23.0
+ENV GOTOOLCHAIN=local CGO_ENABLED=0
+RUN git clone --depth 1 --branch "$MEDIAMTX_VERSION" https://github.com/bluenviron/mediamtx /src
+WORKDIR /src
+RUN go generate ./... && go build -trimpath -ldflags="-s -w" -o /mediamtx .
 
-RUN apk --update add git
+FROM cgr.dev/chainguard/wolfi-base:latest@sha256:b21adfae7b9dbb0d111b082ad484b38ec007d86b3bdc5b67b2bdeafbeebb82d1
 
-#RTSP SIMPLE SERVER
-WORKDIR /tmp
-RUN git clone https://github.com/aler9/rtsp-simple-server.git
-WORKDIR /tmp/rtsp-simple-server
+ENV SOURCE_URL='' \
+    STREAM_NAME='stream' \
+    FORCE_FFMPEG='true' \
+    FFMPEG_INPUT_ARGS='' \
+    FFMPEG_OUTPUT_ARGS='-c copy'
 
-#RUN git checkout v0.10.1
-RUN go mod download
-RUN go build -o /go/bin/rtsp-simple-server .
+RUN apk upgrade --no-cache && apk add --no-cache bash ca-certificates-bundle 'ffmpeg-9.1>=9.1-r1'
 
-#RTSP SIMPLE PROXY
-WORKDIR /tmp
-RUN git clone https://github.com/aler9/rtsp-simple-proxy.git
-WORKDIR /tmp/rtsp-simple-proxy
-
-RUN go mod download
-RUN go build -o /go/bin/rtsp-simple-proxy .
-
-FROM jrottenberg/ffmpeg:4.4-alpine
-
-ENV RTSP_PROTOCOLS=tcp
-ENV SOURCE_URL ''
-ENV STREAM_NAME 'stream'
-ENV RTSP_PROXY_SOURCE_TCP 'yes'
-ENV FORCE_FFMPEG 'true'
-ENV FFMPEG_INPUT_ARGS ''
-ENV FFMPEG_OUTPUT_ARGS='-c copy'
-
-RUN apk --update add gettext bash
-
-COPY --from=BUILD /go/bin/rtsp-simple-server /bin/rtsp-simple-server
-COPY --from=BUILD /go/bin/rtsp-simple-proxy /bin/rtsp-simple-proxy
-
-ADD proxy.yml /tmp/proxy.yml
-ADD server.yml /tmp/server.yml
-ADD start-relay.sh /
+COPY --from=build /mediamtx /bin/mediamtx
+COPY server.yml /etc/mediamtx.yml
+COPY start-relay.sh /
 
 EXPOSE 8554
-EXPOSE 8000
-EXPOSE 8001
 
 ENTRYPOINT [ "/bin/bash" ]
 CMD ["/start-relay.sh"]
