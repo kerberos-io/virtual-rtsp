@@ -10,6 +10,7 @@ rtmp: no
 hls: no
 webrtc: no
 srt: no
+moq: no
 
 paths:
   all_others:
